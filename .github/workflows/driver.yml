@@ -1,0 +1,64 @@
+name: The Driver
+
+# Runs the private degordonstech/fallen-empire code. This repo is public only so
+# the minutes are free; it holds no code, no videos and no keys (those are
+# secrets, hidden from the logs).
+on:
+  schedule:
+    # 12:07 Lagos time; the later runs are backups in case GitHub drops one.
+    # It posts only when an episode is due, so extra runs do nothing.
+    - cron: '7 11 * * *'
+    - cron: '37 11 * * *'
+    - cron: '17 13 * * *'
+    - cron: '17 16 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'post, or check (log in everywhere, post nothing)'
+        default: post
+        type: choice
+        options: [post, check]
+
+concurrency:
+  group: fallen-empire
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.FE_TOKEN }}
+      GH_REPO: degordonstech/fallen-empire
+      RUNNER_REPO: ${{ github.repository }}
+      TZ: Africa/Lagos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: degordonstech/fallen-empire
+          token: ${{ secrets.FE_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q requests
+      - name: Post today's episode
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_DOC_REFRESH_TOKEN: ${{ secrets.YT_DOC_REFRESH_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_DOC_REFRESH_TOKEN: ${{ secrets.TIKTOK_DOC_REFRESH_TOKEN }}
+          DOC_IG_TOKEN: ${{ secrets.DOC_IG_TOKEN }}
+          DOC_FB_PAGE_ID: ${{ secrets.DOC_FB_PAGE_ID }}
+          DOC_FB_PAGE_TOKEN: ${{ secrets.DOC_FB_PAGE_TOKEN }}
+          START_DATE: ${{ vars.START_DATE }}
+          POST_HOUR: ${{ vars.POST_HOUR }}
+        run: python tools/post_driver.py ${{ inputs.mode == 'check' && 'check' || '' }}
+      - name: Save progress
+        if: always()
+        run: |
+          git config user.name "Godwin Danjuma"
+          git config user.email "162934166+degordonstech@users.noreply.github.com"
+          git add state
+          git diff --cached --quiet || { git commit -q -m "Driver posting progress" && git pull -q --rebase && git push -q; }
