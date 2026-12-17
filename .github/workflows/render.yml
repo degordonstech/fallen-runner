@@ -1,0 +1,74 @@
+name: Make episodes
+
+# Makes any queued episode of The Driver that has no video yet (voice, music,
+# render) and puts it in the private Release for the daily post.
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 04:17 Lagos time, well before the noon post
+  workflow_dispatch:
+    inputs:
+      episodes:
+        description: 'episodes to make, e.g. "ep11 ep12" (empty = every missing one)'
+        default: ''
+      test:
+        description: 'render into the render-test Release instead'
+        type: boolean
+        default: false
+
+concurrency:
+  group: fallen-empire-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ secrets.FE_TOKEN }}
+      GH_REPO: degordonstech/fallen-empire
+      RENDER_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: degordonstech/fallen-empire
+          token: ${{ secrets.FE_TOKEN }}
+      - name: Anything to make?
+        id: todo
+        run: |
+          if [ -n "${{ inputs.episodes }}" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
+          have=$(gh release view driver-s1 --json assets --jq '.assets[].name' 2>/dev/null; for r in $(grep -ho '"release": *"[^"]*"' driver/post.json | cut -d'"' -f4 | sort -u); do gh release view "$r" --json assets --jq '.assets[].name' 2>/dev/null; done)
+          missing=$(grep -v '^#' driver/queue.txt | tr -d '\r' | while read -r ep; do [ -n "$ep" ] && ! echo "$have" | grep -qx "$ep.mp4" && echo "$ep"; done)
+          echo "missing: ${missing:-none}"
+          [ -n "$missing" ] && echo "go=yes" >> "$GITHUB_OUTPUT" || echo "go=no" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.todo.outputs.go == 'yes'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        if: steps.todo.outputs.go == 'yes'
+        with:
+          node-version: '20'
+      - name: Install tools
+        if: steps.todo.outputs.go == 'yes'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng
+          pip install -q kokoro-onnx==0.6.1 faster-whisper==1.2.1 soundfile scipy numpy pillow
+          cd studio && npm install --no-audit --no-fund --loglevel=error && npx remotion browser ensure
+      - name: Voice model cache
+        if: steps.todo.outputs.go == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/hyperframes/tts
+            ~/.cache/huggingface
+          key: driver-voice-models-v1
+      - name: Voice model
+        if: steps.todo.outputs.go == 'yes'
+        run: |
+          d=~/.cache/hyperframes/tts; mkdir -p $d/models $d/voices
+          [ -f $d/models/kokoro-v1.0.onnx ] || curl -sSL -o $d/models/kokoro-v1.0.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+          [ -f $d/voices/voices-v1.0.bin ] || curl -sSL -o $d/voices/voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+          ls -la $d/models $d/voices
+      - name: Make episodes
+        if: steps.todo.outputs.go == 'yes'
+        run: python tools/render_driver.py ${{ inputs.test && '--test' || '' }} ${{ inputs.episodes }}
