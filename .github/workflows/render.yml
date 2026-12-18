@@ -37,7 +37,7 @@ jobs:
         run: |
           if [ -n "${{ inputs.episodes }}" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
           have=$(gh release view driver-s1 --json assets --jq '.assets[].name' 2>/dev/null; for r in $(grep -ho '"release": *"[^"]*"' driver/post.json | cut -d'"' -f4 | sort -u); do gh release view "$r" --json assets --jq '.assets[].name' 2>/dev/null; done)
-          missing=$(grep -v '^#' driver/queue.txt | tr -d '\r' | while read -r ep; do [ -n "$ep" ] && ! echo "$have" | grep -qx "$ep.mp4" && echo "$ep"; done)
+          missing=$(grep -v '^#' driver/queue.txt | tr -d '\r' | while read -r ep; do if [ -n "$ep" ] && ! echo "$have" | grep -qx "$ep.mp4"; then echo "$ep"; fi; done)
           echo "missing: ${missing:-none}"
           [ -n "$missing" ] && echo "go=yes" >> "$GITHUB_OUTPUT" || echo "go=no" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
